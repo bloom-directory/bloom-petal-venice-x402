@@ -5,17 +5,20 @@ Build and contribute to the Venice x402 petal.
 ## Quick Start
 
 ```bash
-cargo test --manifest-path route/Cargo.toml         # 64 tests (48 unit + 16 integration)
+cargo test --manifest-path route/Cargo.toml         # unit + integration tests
 cargo clippy --all-targets --manifest-path route/Cargo.toml -- -D warnings
 cargo fmt --manifest-path route/Cargo.toml --check
 bash scripts/check-route-architecture.sh
 bash scripts/build-petal.sh                          # compiles route files → wasm (CI gate)
+scripts/petal.sh check                               # checks the generated capabilities
 ```
 
-All five must pass before pushing. `cargo test` alone does NOT compile the
+All six must pass before pushing. `cargo test` alone does NOT compile the
 route files (each is built as its own crate by the petal builder), so
 `scripts/build-petal.sh` is the only check that catches route-file compile
-errors and a stale `petal-build.toml`. CI runs all five on every PR.
+errors and a stale `petal-build.toml`. CI runs all six on every PR.
+`scripts/petal.sh` runs the petal CLI of the SDK release `route/Cargo.toml`
+pins, and installs it on first use.
 
 ## Architecture Rules
 
@@ -27,7 +30,7 @@ errors and a stale `petal-build.toml`. CI runs all five on every PR.
 
 4. **`lib.rs` is the only place that constructs `BloomHost`** and calls `petal::sdk` directly (for `vfs_read`, `read_store`, `read_json_value`).
 
-5. **Secrets never leave the secrets namespace.** SIWE sessions are stored under `venice-x402/sessions/{wallet}` (secret=true). Chat results and balance views go to `state/venice-x402/...` (secret=false).
+5. **Secrets never leave the secrets namespace.** SIWE sessions are stored under `creds/sessions/{wallet}/...` (secret=true); the SDK reads and deletes only `creds/` keys in the secret namespace. Chat results and balance views go to `state/venice-x402/...` (secret=false).
 
 ## Module Responsibilities
 
@@ -42,8 +45,8 @@ errors and a stale `petal-build.toml`. CI runs all five on every PR.
 
 ## Testing
 
-- **Unit tests** (48): In each module's `#[cfg(test)] mod tests`. Use `MockHost` from `common::test_helpers`. Test message formats, hashing, parsing, session caching, payment header construction, **known-vector parity with viem/siwe** (EIP-712, EIP-191, SIWE message), and end-to-end top-up/chat flows against a mocked Venice.
-- **Integration tests** (16): In `route/tests/integration.rs`. Test only the public API (`parse_chat_request`, `parse_topup_request`, type serialization).
+- **Unit tests**: In each module's `#[cfg(test)] mod tests`. Use `MockHost` from `common::test_helpers`. Test message formats, hashing, parsing, session caching, payment header construction, **known-vector parity with viem/siwe** (EIP-712, EIP-191, SIWE message), and end-to-end top-up/chat flows against a mocked Venice.
+- **Integration tests**: In `route/tests/integration.rs`. Test only the public API (`parse_chat_request`, `parse_topup_request`, type serialization).
 - **No network tests**: All tests are hermetic. Venice API calls are mocked via `MockHost.http_results`.
 
 ## Key Constants
@@ -57,6 +60,31 @@ errors and a stale `petal-build.toml`. CI runs all five on every PR.
 | `SIWE_RENEWAL_SECS` | `270` | Renew 30s before expiry |
 | `MAX_BODY` | `512 * 1024` | Max HTTP response body |
 | `MAX_STORED` | `1024 * 1024` | Max stored value size (fits a max-size chat result) |
+
+## Wallet and account
+
+Every wallet-scoped route declares adjacent `[wallet]/[index]` captures, and
+the Petal spends from the account the caller named:
+
+```
+balance/<wallet>/<index>/balance.json
+topup/<wallet>/<index>/topup.json
+chat/<wallet>/<index>/<id>.json
+```
+
+bloom#328 refuses a wallet-scoped route that names `[wallet]` alone, so there
+is no account-zero default to fall back to and nothing for the Petal to guess.
+The owner address is read from `wallets/<wallet>/<index>/address.evm`, and that
+same address is the `from` of the EIP-3009 authorization the top-up signs — so
+the account the caller selects is the account that pays.
+
+Both captures are validated before they reach a VFS path. The index must be a
+plain decimal account number with no leading zero, since `01` and `1` would
+otherwise be two spellings of one account and only one is a path Bloom serves.
+
+Bloom gives each selected account its own private store, so the Petal's store
+keys are unchanged and a session or balance cached for one account is not
+visible to another.
 
 ## Dependency Pinning
 

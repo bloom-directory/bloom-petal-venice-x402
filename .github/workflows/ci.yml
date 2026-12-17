@@ -39,11 +39,17 @@ jobs:
       - name: Tests
         run: cargo test --manifest-path route/Cargo.toml
 
-      - name: Install wasm-tools
-        run: cargo install wasm-tools --locked
-
-      - name: Install petal CLI
-        run: cargo install --git https://github.com/bloom-directory/petal --rev b9fc22d6d8211bc41304b38b1ef8b5269c8035bd bloom-petal-cli --locked
+      # scripts/petal.sh installs the petal CLI of the SDK commit that
+      # route/Cargo.lock pins, and the wasm-tools release it builds with, so
+      # this cache follows the lockfile.
+      - name: Cache Petal tools
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/bloom-petal
+          key: petal-tools-${{ runner.os }}-${{ hashFiles('route/Cargo.lock') }}
 
       - name: Petal build (route-file compile gate)
         run: bash scripts/build-petal.sh
+
+      - name: Check generated capabilities
+        run: scripts/petal.sh check
