@@ -67,8 +67,8 @@ Every wallet-scoped route declares adjacent `[wallet]/[index]` captures, and
 the Petal spends from the account the caller named:
 
 ```
-balance/<wallet>/<index>.json
-topup/<wallet>/<index>.json
+balance/<wallet>/<index>/balance.json
+topup/<wallet>/<index>/topup.json
 chat/<wallet>/<index>/<id>.json
 ```
 

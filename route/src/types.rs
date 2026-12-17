@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Write body for `POST /petals/venice-x402/chat/<wallet>/<id>.json`.
+/// Write body for `POST /petals/venice-x402/chat/<wallet>/<index>/<id>.json`.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChatRequest {
@@ -67,7 +67,7 @@ pub struct TokenUsage {
     pub total_tokens: Option<u64>,
 }
 
-/// Write body for `POST /petals/venice-x402/topup/<wallet>.json`.
+/// Write body for `POST /petals/venice-x402/topup/<wallet>/<index>/topup.json`.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TopUpRequest {
@@ -94,7 +94,7 @@ pub struct StoredTopUp {
     pub balance_usd: Option<String>,
 }
 
-/// Balance view returned at `GET /petals/venice-x402/balance/<wallet>.json`.
+/// Balance view returned at `GET /petals/venice-x402/balance/<wallet>/<index>/balance.json`.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct BalanceView {
     pub wallet: String,
