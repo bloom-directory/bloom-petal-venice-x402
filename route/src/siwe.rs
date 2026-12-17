@@ -238,6 +238,7 @@ pub(crate) fn get_or_create_session(
 
     let preimage = eip191_signing_preimage(&message);
     let hash = Keccak256::digest(&preimage).into();
+    let review = petal::MessageReview::personal(&message).map_err(common::backend)?;
     let outcome = common::request_payload_signature(
         host,
         wallet,
@@ -249,7 +250,7 @@ pub(crate) fn get_or_create_session(
             .is_some_and(|expires_ms| expires_ms > now_ms)
             .then(|| pending.approval_action_id.clone())
             .flatten(),
-        Some(message.as_bytes().to_vec()),
+        Some(review.into_bytes()),
         // A SIWE login proves who holds the wallet; it moves nothing.
         common::ClaimEffects::none(),
     )
@@ -516,9 +517,71 @@ mod tests {
             host.sign_requests[0].claimed_hash,
             host.sign_requests[1].claimed_hash
         );
+        assert_eq!(host.sign_requests[0].action, host.sign_requests[1].action);
         assert_eq!(
             host.sign_requests[1].approval_hint.as_deref(),
             Some("approval-1")
+        );
+    }
+
+    /// Bloom signs an EIP-191 message only with a `bloom.message.review.v1`
+    /// envelope of its exact text, and Broker refuses the payload unless the
+    /// preimage it rebuilds from that text has the same hashes. For
+    /// `venice-x402.chat` and `.balance` Broker also requires the text to
+    /// read as a login: the signer's account, then exactly these fields, with
+    /// a nonce of at least 8 letters and digits.
+    #[test]
+    fn login_review_is_the_exact_text_broker_rebuilds_the_payload_from() {
+        let mut host = MockHost {
+            now_ms: 1_000_000,
+            ..Default::default()
+        };
+        host.random_data.push_back(test_nonce());
+        host.sign_results.push_back(Ok(signature()));
+        let address = "0x1234567890abcdef1234567890abcdef12345678";
+        let url = "https://api.venice.ai/api/v1/chat/completions";
+        let session =
+            get_or_create_session(&mut host, "main", address, url, "venice-x402.chat").unwrap();
+
+        let request = &host.sign_requests[0];
+        let review: serde_json::Value =
+            serde_json::from_slice(request.action.as_deref().unwrap()).unwrap();
+        assert_eq!(
+            review,
+            serde_json::json!({
+                "schema": "bloom.message.review.v1",
+                "kind": "personal",
+                "message": session.message,
+            })
+        );
+        let mut rebuilt =
+            format!("\x19Ethereum Signed Message:\n{}", session.message.len()).into_bytes();
+        rebuilt.extend_from_slice(session.message.as_bytes());
+        assert_eq!(request.preimage, rebuilt);
+        let hash: [u8; 32] = Keccak256::digest(&rebuilt).into();
+        assert_eq!(request.claimed_hash, hash);
+
+        let lines: Vec<&str> = session.message.split('\n').collect();
+        assert_eq!(lines[1], address);
+        let fields: Vec<&str> = lines[5..]
+            .iter()
+            .map(|line| line.split_once(": ").unwrap().0)
+            .collect();
+        assert_eq!(
+            fields,
+            [
+                "URI",
+                "Version",
+                "Chain ID",
+                "Nonce",
+                "Issued At",
+                "Expiration Time"
+            ]
+        );
+        let nonce = lines[8].strip_prefix("Nonce: ").unwrap();
+        assert!(
+            nonce.len() >= 8 && nonce.bytes().all(|byte| byte.is_ascii_alphanumeric()),
+            "{nonce}"
         );
     }
 

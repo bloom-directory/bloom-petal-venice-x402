@@ -10,12 +10,15 @@ cargo clippy --all-targets --manifest-path route/Cargo.toml -- -D warnings
 cargo fmt --manifest-path route/Cargo.toml --check
 bash scripts/check-route-architecture.sh
 bash scripts/build-petal.sh                          # compiles route files → wasm (CI gate)
+scripts/petal.sh check                               # checks the generated capabilities
 ```
 
-All five must pass before pushing. `cargo test` alone does NOT compile the
+All six must pass before pushing. `cargo test` alone does NOT compile the
 route files (each is built as its own crate by the petal builder), so
 `scripts/build-petal.sh` is the only check that catches route-file compile
-errors and a stale `petal-build.toml`. CI runs all five on every PR.
+errors and a stale `petal-build.toml`. CI runs all six on every PR.
+`scripts/petal.sh` runs the petal CLI of the SDK release `route/Cargo.toml`
+pins, and installs it on first use.
 
 ## Architecture Rules
 

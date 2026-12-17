@@ -917,6 +917,7 @@ mod tests {
             host.sign_requests[0].claimed_hash,
             host.sign_requests[1].claimed_hash
         );
+        assert_eq!(host.sign_requests[0].action, host.sign_requests[1].action);
         assert_eq!(
             host.sign_requests[1].approval_hint.as_deref(),
             Some("approval-1")

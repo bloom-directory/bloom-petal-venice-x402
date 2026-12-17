@@ -8,12 +8,6 @@ package = "venice-x402-route"
 path = "route"
 alias = "venice_x402_route"
 
-# Pinned to the exact SDK rev the route crate is written against.
-[sdk]
-package = "bloom-petal-sdk"
-git = "https://github.com/bloom-directory/petal"
-rev = "2beed2ff344ce2b0c112e07096027e1ae0404007"
-
 [dependencies]
 # EIP-712 typed-data hashing for EIP-3009 payment authorization.
 # Pinned: a patch release could change encoding and silently break signatures.

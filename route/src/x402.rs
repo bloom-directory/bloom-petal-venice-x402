@@ -118,23 +118,25 @@ pub(crate) fn eip712_signing_hash(
     token_name: &str,
     token_version: &str,
 ) -> Result<[u8; 32], String> {
-    let preimage = eip712_signing_preimage(
+    let preimage = eip712_signing_preimage(&authorization_typed_data(
         auth,
         chain_id,
         verifying_contract,
         token_name,
         token_version,
-    )?;
+    ))?;
     Ok(alloy_primitives::keccak256(preimage).into())
 }
 
-pub(crate) fn eip712_signing_preimage(
+/// The EIP-712 typed data of an EIP-3009 authorization: what the wallet
+/// signs, and what Bloom shows the owner before it signs.
+pub(crate) fn authorization_typed_data(
     auth: &Eip3009Authorization,
     chain_id: u64,
     verifying_contract: &str,
     token_name: &str,
     token_version: &str,
-) -> Result<Vec<u8>, String> {
+) -> Value {
     let mut types = Map::new();
     types.insert(
         "EIP712Domain".into(),
@@ -150,7 +152,7 @@ pub(crate) fn eip712_signing_preimage(
         authorization_types()["TransferWithAuthorization"].clone(),
     );
 
-    let typed: TypedData = serde_json::from_value(json!({
+    json!({
         "types": types,
         "primaryType": "TransferWithAuthorization",
         // `chainId` is a JSON number (EIP-712 domain types it as uint256).
@@ -170,8 +172,12 @@ pub(crate) fn eip712_signing_preimage(
             "validBefore": auth.valid_before,
             "nonce": auth.nonce
         }
-    }))
-    .map_err(|e| format!("invalid EIP-712 typed data: {e}"))?;
+    })
+}
+
+pub(crate) fn eip712_signing_preimage(typed_data: &Value) -> Result<Vec<u8>, String> {
+    let typed: TypedData = serde_json::from_value(typed_data.clone())
+        .map_err(|e| format!("invalid EIP-712 typed data: {e}"))?;
 
     let mut preimage = Vec::with_capacity(66);
     preimage.extend_from_slice(&[0x19, 0x01]);
@@ -311,15 +317,16 @@ pub(crate) fn sign_payment_header(
         .unwrap_or(USDC_VERSION);
 
     // Compute the EIP-712 signing hash.
-    let preimage = eip712_signing_preimage(
+    let typed_data = authorization_typed_data(
         auth,
         CHAIN_ID,
         &requirement.asset,
         token_name,
         token_version,
-    )
-    .map_err(common::backend)?;
+    );
+    let preimage = eip712_signing_preimage(&typed_data).map_err(common::backend)?;
     let hash = alloy_primitives::keccak256(&preimage).into();
+    let review = petal::MessageReview::eip712(typed_data).map_err(common::backend)?;
 
     // Sign via Bloom.
     let outcome = common::request_payload_signature(
@@ -329,7 +336,7 @@ pub(crate) fn sign_payment_header(
         hash,
         "venice-x402.topup",
         approval_hint,
-        serde_json::to_vec(&auth).ok(),
+        Some(review.into_bytes()),
         // The authorization is what lets Venice's payee pull USDC from the
         // wallet, so the claim has to say so: the exact value as a Base USDC
         // debit, and the payee as the destination it reaches.
@@ -612,6 +619,61 @@ mod tests {
         // Should have signed exactly once.
         assert_eq!(host.sign_requests.len(), 1);
         assert_eq!(host.sign_requests[0].operation_class, "venice-x402.topup");
+    }
+
+    /// Bloom signs an EIP-712 message only with a `bloom.message.review.v1`
+    /// envelope of its typed data. Broker hashes that typed data and refuses
+    /// the payload unless the result is the signed preimage. For
+    /// `venice-x402.topup` it must also be a canonical ERC-3009 authorization
+    /// from the signer, whose value and payee are the claim's debit and
+    /// destination.
+    #[test]
+    fn topup_review_is_the_typed_data_broker_hashes_to_the_payload() {
+        let mut host = MockHost::default();
+        host.sign_results.push_back(Ok(signature()));
+        let requirement = base_requirement();
+        build_payment_header(
+            &mut host,
+            WALLET,
+            ADDRESS,
+            &requirement,
+            "10000000",
+            2,
+            1_000_000,
+        )
+        .unwrap();
+
+        let request = &host.sign_requests[0];
+        let review: Value = serde_json::from_slice(request.action.as_deref().unwrap()).unwrap();
+        assert_eq!(review.as_object().unwrap().len(), 3);
+        assert_eq!(review["schema"], "bloom.message.review.v1");
+        assert_eq!(review["kind"], "eip712");
+        let typed: TypedData = serde_json::from_value(review["typed_data"].clone()).unwrap();
+        let mut rebuilt = vec![0x19, 0x01];
+        rebuilt.extend_from_slice(typed.domain().separator().as_slice());
+        rebuilt.extend_from_slice(typed.hash_struct().unwrap().as_slice());
+        assert_eq!(request.preimage, rebuilt);
+        let hash: [u8; 32] = alloy_primitives::keccak256(&rebuilt).into();
+        assert_eq!(request.claimed_hash, hash);
+
+        assert_eq!(
+            typed.encode_type().unwrap(),
+            "TransferWithAuthorization(address from,address to,uint256 value,uint256 validAfter,uint256 validBefore,bytes32 nonce)"
+        );
+        let domain = &review["typed_data"]["domain"];
+        let message = &review["typed_data"]["message"];
+        assert_eq!(domain["chainId"], CHAIN_ID);
+        assert_eq!(message["from"], ADDRESS);
+        let claim: Value = serde_json::from_slice(&request.petal_use_claim_jcs).unwrap();
+        assert_eq!(
+            claim["declared_debits"][0]["asset"]["asset"],
+            domain["verifyingContract"]
+        );
+        assert_eq!(claim["declared_debits"][0]["amount"], message["value"]);
+        assert_eq!(
+            claim["declared_destinations"][0]["destination"],
+            message["to"]
+        );
     }
 
     #[test]
