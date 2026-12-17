@@ -352,7 +352,10 @@ fn session_key(wallet: &str, resource_url: &str) -> String {
     let mut hasher = Keccak256::new();
     hasher.update(resource_url.as_bytes());
     let slug = hex::encode(&hasher.finalize()[..8]);
-    format!("venice-x402/sessions/{wallet}/{slug}")
+    // Under `creds/`, so the SDK reads and deletes the key in the secret
+    // namespace it is written to. Any other key is read from state, where a
+    // secret write is never found.
+    format!("creds/sessions/{wallet}/{slug}")
 }
 
 fn pending_session_key(wallet: &str, resource_url: &str) -> String {

@@ -370,6 +370,15 @@ pub(crate) mod test_helpers {
             .map_err(|e| format!("invalid base64: {e}"))
     }
 
+    /// The store key the SDK uses: a secret write, and every read or delete
+    /// of `creds` or a key under `creds/`, goes to the secret namespace, and
+    /// the rest to state. So a secret written under another key is not found
+    /// by `store_get`, as on Bloom.
+    fn namespaced(key: &str, secret: bool) -> String {
+        let secret = secret || key == "creds" || key.starts_with("creds/");
+        format!("{}/{key}", if secret { "secrets" } else { "state" })
+    }
+
     #[derive(Default)]
     pub(crate) struct MockHost {
         pub(crate) store: HashMap<String, Vec<u8>>,
@@ -383,16 +392,16 @@ pub(crate) mod test_helpers {
 
     impl Host for MockHost {
         fn store_get(&mut self, key: &str, _max_bytes: usize) -> Result<Option<Vec<u8>>, String> {
-            Ok(self.store.get(key).cloned())
+            Ok(self.store.get(&namespaced(key, false)).cloned())
         }
 
-        fn store_put(&mut self, key: &str, value: &[u8], _secret: bool) -> Result<(), String> {
-            self.store.insert(key.into(), value.to_vec());
+        fn store_put(&mut self, key: &str, value: &[u8], secret: bool) -> Result<(), String> {
+            self.store.insert(namespaced(key, secret), value.to_vec());
             Ok(())
         }
 
         fn store_del(&mut self, key: &str) -> Result<(), String> {
-            self.store.remove(key);
+            self.store.remove(&namespaced(key, false));
             Ok(())
         }
 

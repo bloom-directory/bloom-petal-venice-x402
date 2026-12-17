@@ -30,7 +30,7 @@ pins, and installs it on first use.
 
 4. **`lib.rs` is the only place that constructs `BloomHost`** and calls `petal::sdk` directly (for `vfs_read`, `read_store`, `read_json_value`).
 
-5. **Secrets never leave the secrets namespace.** SIWE sessions are stored under `venice-x402/sessions/{wallet}` (secret=true). Chat results and balance views go to `state/venice-x402/...` (secret=false).
+5. **Secrets never leave the secrets namespace.** SIWE sessions are stored under `creds/sessions/{wallet}/...` (secret=true); the SDK reads and deletes only `creds/` keys in the secret namespace. Chat results and balance views go to `state/venice-x402/...` (secret=false).
 
 ## Module Responsibilities
 
